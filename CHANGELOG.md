@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the build and verification tools for IntelliJ IDEA 2026.3.2.
+
 ## [0.0.2] - 2025-11-04
 
 ### Changed
