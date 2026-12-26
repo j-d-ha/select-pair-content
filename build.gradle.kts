@@ -3,10 +3,32 @@ import java.util.Properties
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.changelog.markdownToHTML
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
-import org.jetbrains.intellij.platform.gradle.models.ProductRelease.Channel
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 // load .env file if it exists
 File(".env").takeIf(File::exists)?.let { Properties().apply { load(FileReader(it)) } }
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies {
+        constraints {
+            add("classpath", "com.fasterxml.jackson.core:jackson-core:2.21.7") {
+                because("Use a patched Jackson release for the IntelliJ Platform Gradle plugin")
+            }
+            add("classpath", "com.fasterxml.jackson.core:jackson-databind:2.21.7") {
+                because("Use a patched Jackson release for the IntelliJ Platform Gradle plugin")
+            }
+            add("classpath", "org.jsoup:jsoup:1.24.1") {
+                because("Fix parsing vulnerabilities in the IntelliJ Platform Gradle plugin's jsoup dependency")
+            }
+            add("classpath", "org.freemarker:freemarker:2.3.35") {
+                because("Use a patched FreeMarker release for Qodana")
+            }
+        }
+    }
+}
 
 plugins {
     id("java") // Java support
@@ -21,8 +43,24 @@ group = providers.gradleProperty("pluginGroup").get()
 
 version = providers.gradleProperty("pluginVersion").get()
 
-// Set the JVM language level used to build the project.
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(25) }
+
+// Keep Java 21 bytecode for IDEs as far back as 2024.2.
+tasks.withType<KotlinJvmCompile>().configureEach {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_21
+        apiVersion = KotlinVersion.KOTLIN_2_2
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 21
+}
 
 // Configure project's dependencies
 repositories {
@@ -46,13 +84,8 @@ dependencies {
             providers.gradleProperty("platformVersion"),
         )
 
-        // Plugin Dependencies. Uses `platformBundledPlugins` property from the gradle.properties
-        // file for bundled IntelliJ Platform plugins.
-        bundledPlugins(providers.gradleProperty("platformBundledPlugins").map { it.split(',') })
-
-        // Plugin Dependencies. Uses `platformPlugins` property from the gradle.properties file for
-        // plugin from JetBrains Marketplace.
-        plugins(providers.gradleProperty("platformPlugins").map { it.split(',') })
+        testBundledPlugins("com.intellij.modules.json", "org.jetbrains.kotlin")
+        testPlugin("org.jetbrains.plugins.go:263.9005.22")
 
         testFramework(TestFrameworkType.Platform)
     }
@@ -125,19 +158,9 @@ intellijPlatform {
 
     pluginVerification {
         ides {
-            val productReleases =
-                ProductReleasesValueSource { this.channels = listOf(Channel.RELEASE) }.get()
-
-            val reducedProductReleases =
-                if (productReleases.size > 2)
-                    listOf(productReleases.first(), productReleases.last())
-                else productReleases
-
-            reducedProductReleases.forEach { notation ->
-                val (type, version) = notation.split("-", limit = 2)
-                logger.info("Verifying plugin against $type $version")
-                create(type, version) { useInstaller = false }
-            }
+            // Check the oldest supported platform and the current SDK.
+            create("IC", "2024.2") { useInstaller = false }
+            current()
         }
     }
 }
@@ -153,8 +176,6 @@ changelog {
 kover { reports { total { xml { onCheck = true } } } }
 
 tasks {
-    wrapper { gradleVersion = providers.gradleProperty("gradleVersion").get() }
-
     publishPlugin { dependsOn(patchChangelog) }
 }
 
